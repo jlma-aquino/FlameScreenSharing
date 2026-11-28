@@ -5,6 +5,8 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.4.1] — 2026-11-28
+
 ### Corrigido
 - **"NOTIFY_BEGIN_STREAMING: erro 0xC00D6D60"** ao entrar numa sala em alguns PCs:
   o decoder do Windows ainda não tinha o formato de saída, e o FSS parava com

@@ -1157,7 +1157,11 @@ impl Janela {
         if !self.cfg.chave.trim().is_empty() {
             return true;
         }
-        ui.label(RichText::new("Cole a chave acima para usar.").size(12.0).color(p.texto_fraco));
+        ui.label(
+            RichText::new("Cole a chave acima para usar.")
+                .size(12.0)
+                .color(p.texto_fraco),
+        );
         false
     }
 
