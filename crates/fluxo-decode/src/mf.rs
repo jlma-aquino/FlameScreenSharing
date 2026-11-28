@@ -170,6 +170,8 @@ pub struct VideoDecoder {
     stride: u32,
     /// Caminho por software: textura NV12 nossa, recriada se o tamanho mudar.
     upload: Option<(ID3D11Texture2D, u32, u32)>,
+    /// Já mandou `NOTIFY_BEGIN_STREAMING` (só depois de ter o tipo de saída).
+    comecou: bool,
 }
 
 impl VideoDecoder {
@@ -227,6 +229,11 @@ impl VideoDecoder {
                 .map_err(win_err("MF_MT_MAJOR_TYPE"))?;
             t.SetGUID(&MF_MT_SUBTYPE, &subtipo(codec))
                 .map_err(win_err("MF_MT_SUBTYPE"))?;
+            // Um tamanho de partida: alguns decoders (o H.264 com certos
+            // drivers) só oferecem a saída depois de saber o tamanho. O real
+            // chega no primeiro keyframe, como STREAM_CHANGE.
+            let _ = t.SetUINT64(&MF_MT_FRAME_SIZE, (1920u64 << 32) | 1080);
+            let _ = t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32);
             mft.SetInputType(0, &t, 0).map_err(win_err("SetInputType"))?;
 
             let mut me = Self {
@@ -250,13 +257,12 @@ impl VideoDecoder {
                 plane_height: 0,
                 stride: 0,
                 upload: None,
+                comecou: false,
             };
-            // Sem o tamanho, o tipo de saída pode só existir depois do
-            // primeiro keyframe (vem como STREAM_CHANGE). Não é erro.
+            // O tipo de saída pode só existir depois do primeiro keyframe
+            // (vem como STREAM_CHANGE). Não é erro: `choose_output` avisa o
+            // começo quando ele existir.
             let _ = me.choose_output();
-            me.mft
-                .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
-                .map_err(win_err("NOTIFY_BEGIN_STREAMING"))?;
             Ok(me)
         }
     }
@@ -291,6 +297,17 @@ impl VideoDecoder {
         self.codec
     }
 
+    /// `NOTIFY_BEGIN_STREAMING`, uma vez, depois de escolher a saída. Num
+    /// MFT síncrono o aviso é opcional: uma recusa não para o vídeo (era o
+    /// erro 0xC00D6D60, "tipo não definido", em alguns PCs).
+    fn comecar(&mut self) {
+        if !self.comecou {
+            self.comecou = true;
+            // SAFETY: mensagem sem dados.
+            let _ = unsafe { self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0) };
+        }
+    }
+
     /// Entrega um frame completo (como chega do `fluxo-net`) e devolve o
     /// frame decodificado mais recente, se houver. `Ok(None)` no começo do
     /// vídeo, antes do primeiro keyframe.
@@ -298,6 +315,12 @@ impl VideoDecoder {
         let sample = memory_sample(bitstream)?;
         // SAFETY: entrega da amostra ao MFT, que copia o que precisar.
         let mut entregue = unsafe { self.mft.ProcessInput(0, &sample, 0) };
+        if matches!(&entregue, Err(e) if e.code() == MF_E_TRANSFORM_TYPE_NOT_SET) {
+            // Ainda sem o tipo de saída: escolhe e tenta de novo.
+            self.choose_output()?;
+            // SAFETY: mesma entrega, agora com a saída definida.
+            entregue = unsafe { self.mft.ProcessInput(0, &sample, 0) };
+        }
         let mut newest = None;
         if matches!(&entregue, Err(e) if e.code() == MF_E_NOTACCEPTING) {
             // O MFT quer esvaziar a saída antes de aceitar mais.
@@ -384,6 +407,7 @@ impl VideoDecoder {
                 let provides = MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32;
                 self.provides_samples = info.dwFlags & provides != 0;
                 self.out_size = info.cbSize;
+                self.comecar();
                 return Ok(());
             }
         }

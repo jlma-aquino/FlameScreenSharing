@@ -5,6 +5,12 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Corrigido
+- **"NOTIFY_BEGIN_STREAMING: erro 0xC00D6D60"** ao entrar numa sala em alguns PCs:
+  o decoder do Windows ainda não tinha o formato de saída, e o FSS parava com
+  erro. Agora ele informa um tamanho inicial ao decoder, escolhe a saída quando
+  ela aparece e não trata esse aviso como fatal.
+
 ## [0.4.0] — 2026-11-23
 
 ### Adicionado
