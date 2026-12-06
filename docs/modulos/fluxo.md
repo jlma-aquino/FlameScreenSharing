@@ -173,6 +173,30 @@ confirmação.
 Como cada um funciona por dentro está em [fluxo-host](fluxo-host.md#comandos-ao-vivo)
 e [fluxo-client](fluxo-client.md). Decisão: ADR-017.
 
+## Registros (`src/registro.rs`)
+
+Para diagnosticar: o FSS anota o que acontece num arquivo por dia em
+`registros\fss-AAAA-MM-DD.txt`, na pasta das configurações. Fica só no PC;
+nada é enviado. Configurações > Sobre tem **Exportar registros…** (junta os
+dias num `.txt` só, até 8 MB, os mais novos) e **Abrir a pasta**.
+
+- **O que entra:** a abertura (versão, Windows, placas de vídeo), cada linha
+  que o host e o cliente imprimem (com o programa e o número do processo,
+  incluindo a saída de erro e pânicos), o fim de cada programa, os comandos
+  dos botões (menos o volume), os avisos da janela, o estado do grupo e da
+  atualização, um "ainda funcionando" por minuto durante a transmissão e
+  "FSS fechado" no fim. Pânicos do próprio app também.
+- **O que nunca entra:** a chave do servidor e o convite do grupo (viram
+  `FSS1-(oculta)`), IPs da internet (mascarados como no "Copiar detalhes") e
+  o nome do usuário do Windows nos caminhos de pasta.
+- **Travamentos:** cada linha vai para o disco na hora. Ao abrir, se a última
+  linha não for "FSS fechado", o registro anota que a execução anterior não
+  fechou normalmente e a hora da última linha. As linhas do host e do cliente
+  são gravadas na thread que lê a saída deles, então nada se perde com a
+  janela escondida (vídeo no lugar dela).
+- **Limites:** 8 MB por dia (o resto do dia não é gravado) e os 14 dias mais
+  recentes.
+
 ## Atualizações
 
 Ao abrir, a janela pergunta à API do GitHub qual é a versão mais nova
@@ -226,6 +250,7 @@ avisa ao abrir.
 | `src/config.rs` | Configurações padrão e o arquivo onde ficam |
 | `src/lugar.rs` | O vídeo de quem assiste no lugar desta janela (esconder, voltar) |
 | `src/grupo.rs` | A thread que fala com o grupo (presença, lista, fotos) |
+| `src/registro.rs` | O registro em arquivo: gravar, limpar, exportar |
 | `src/perfil.rs` | Nome e foto: preparar a foto (WIC), iniciais, círculo da foto |
 | `src/atualizacao.rs` | Verifica, baixa, confere e instala versões novas |
 | `src/comandos.rs` | Monta a linha de comando (escolhas + configurações) e confere os códigos antes de abrir qualquer coisa |

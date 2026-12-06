@@ -251,6 +251,15 @@ janela do FSS dá o lugar ao vídeo e volta para onde ele estava. O cliente
 sabe o DPI de cada monitor (antes, numa tela com escala, o Windows esticava o
 vídeo, borrado).
 
+## Mouse preso à janela
+
+Apertar o botão no vídeo segura o mouse (`SetCapture`), para arrastar o volume
+para fora da janela continuar valendo. Se o "soltar" se perder, a janela do
+vídeo continuaria recebendo todos os cliques do Windows: o cursor anda, o
+vídeo segue, mas nada responde, e parece que o PC travou. Por isso a janela
+solta o mouse ao receber movimento sem o botão apertado e ao deixar de ser a
+janela ativa.
+
 ## Limitações conhecidas
 
 - A janela não toma o foco se for aberta por outro programa em segundo

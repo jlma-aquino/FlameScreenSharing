@@ -279,6 +279,8 @@ pub fn instalar_e_reiniciar(pronta: &Pronta) -> Result<(), String> {
         .current_dir(&destino)
         .spawn()
         .map_err(|e| format!("instalei, mas não consegui abrir a versão nova: {e}"))?;
+    crate::registro::linha("fss", "instalando a versão nova e abrindo de novo");
+    crate::registro::encerrar();
     std::process::exit(0);
 }
 

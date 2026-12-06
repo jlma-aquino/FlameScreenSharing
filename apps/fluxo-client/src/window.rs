@@ -18,8 +18,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_F11,
-    VK_F2, VK_RETURN, VK_UP,
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE,
+    VK_F11, VK_F2, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -30,6 +30,9 @@ const CLASS: PCWSTR = w!("FluxoClient");
 /// O mouse saiu da janela (pedido com `TrackMouseEvent`); fica em `Win32_UI_Controls`,
 /// que o resto do projeto não usa.
 const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Botão esquerdo apertado, no `wParam` das mensagens do mouse.
+const MK_LBUTTON: usize = 0x0001;
 
 /// O que a window procedure anotou desde a última olhada.
 #[derive(Default)]
@@ -381,6 +384,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 return LRESULT(1);
             }
             WM_MOUSEMOVE => {
+                // O mouse só fica preso a esta janela enquanto o botão está
+                // apertado. Se o "soltar" se perdeu, solta aqui: senão todos os
+                // cliques do Windows continuariam vindo para o vídeo, e o resto
+                // do PC pareceria travado (o cursor anda, nada responde).
+                if wparam.0 & MK_LBUTTON == 0 && GetCapture() == hwnd {
+                    let _ = ReleaseCapture();
+                    let (x, y) = ponto(lparam);
+                    anotar(Entrada::Soltar(x, y));
+                }
                 if !s.rastreando.replace(true) {
                     let mut t = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -396,6 +408,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_MOUSELEAVE => {
                 s.rastreando.set(false);
                 anotar(Entrada::Saiu);
+            }
+            // Perdeu a janela ativa (Alt+Tab, Win, outra janela por cima): solta o mouse.
+            WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+                if GetCapture() == hwnd {
+                    let _ = ReleaseCapture();
+                }
             }
             WM_LBUTTONDOWN => {
                 // Segura o mouse: arrastar o volume para fora da janela continua valendo.

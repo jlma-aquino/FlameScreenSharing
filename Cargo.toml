@@ -79,6 +79,9 @@ windows = { version = "0.61", features = [
     # fluxo: foto do perfil (ler, reduzir e gravar JPEG pelo WIC) e a janela "Abrir".
     "Win32_Graphics_Imaging",
     "Win32_UI_Controls_Dialogs",
+    # fluxo: hora local e versão do Windows no registro em arquivo.
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
 ] }
 
 [profile.release]

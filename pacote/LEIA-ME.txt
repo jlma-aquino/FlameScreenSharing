@@ -24,6 +24,14 @@ nome e uma foto; também dá para arrastar uma imagem para a janela. A foto
 vai cifrada: só quem tem o convite vê.
 
 
+SE ALGO DER ERRADO
+------------------
+O FSS anota o que acontece num registro, só no seu PC (nada é enviado). Em
+Configurações > Sobre, clique em "Exportar registros...", salve o arquivo e
+mande para quem te passou o programa. A chave e o convite não vão nele.
+Se o mouse parecer travado com o vídeo aberto, aperte Alt+Tab.
+
+
 ATUALIZAÇÕES
 ------------
 Cada versão nova vem assinada por quem publica o FSS; o programa confere a

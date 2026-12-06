@@ -54,14 +54,29 @@ impl Processo {
             .stderr(Stdio::piped());
         #[cfg(windows)]
         comando.creation_flags(SEM_CONSOLE);
-        let mut filho = comando.spawn()?;
+        let nome = programa
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut filho = match comando.spawn() {
+            Ok(f) => f,
+            Err(e) => {
+                crate::registro::linha("fss", &format!("não abriu {nome}: {e}"));
+                return Err(e);
+            }
+        };
+        // No registro, cada linha com o programa e o número do processo
+        // (várias sessões ao mesmo tempo). Gravado aqui, na thread que lê:
+        // com a janela escondida (vídeo no lugar dela), nada se perde.
+        let origem = format!("{nome} {}", filho.id());
+        crate::registro::linha(&origem, &format!("aberto: {}", args.join(" ")));
         let entrada = filho.stdin.take();
         let (tx, linhas) = channel();
         if let Some(saida) = filho.stdout.take() {
-            ler_em_thread(saida, tx.clone(), avisar.clone(), true);
+            ler_em_thread(saida, tx.clone(), avisar.clone(), true, origem.clone());
         }
         if let Some(erros) = filho.stderr.take() {
-            ler_em_thread(erros, tx, avisar, false);
+            ler_em_thread(erros, tx, avisar, false, format!("{origem} erro"));
         }
         Ok(Self {
             filho,
@@ -93,12 +108,23 @@ impl Processo {
 
     /// `Some(sucesso)` se o programa já terminou.
     pub fn terminou(&mut self) -> Option<bool> {
-        self.filho.try_wait().ok().flatten().map(|s| s.success())
+        let fim = self.filho.try_wait().ok().flatten()?;
+        crate::registro::linha(
+            &format!("fss {}", self.filho.id()),
+            &format!("o programa terminou ({fim})"),
+        );
+        Some(fim.success())
     }
 }
 
 impl Drop for Processo {
     fn drop(&mut self) {
+        if matches!(self.filho.try_wait(), Ok(None)) {
+            crate::registro::linha(
+                &format!("fss {}", self.filho.id()),
+                "encerrado pela janela do FSS",
+            );
+        }
         let _ = self.filho.kill();
         let _ = self.filho.wait();
     }
@@ -110,7 +136,13 @@ pub type Aviso = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 /// Uma thread por saída (stdout e stderr), até o programa fechar. Sem
 /// `lines()`: um byte fora do UTF-8 não pode calar o resto. `fim`: avisa
 /// quando esta saída fecha.
-fn ler_em_thread(saida: impl Read + Send + 'static, tx: Sender<String>, avisar: Aviso, fim: bool) {
+fn ler_em_thread(
+    saida: impl Read + Send + 'static,
+    tx: Sender<String>,
+    avisar: Aviso,
+    fim: bool,
+    origem: String,
+) {
     std::thread::spawn(move || {
         let mut leitor = BufReader::new(saida);
         let mut bytes = Vec::new();
@@ -126,6 +158,7 @@ fn ler_em_thread(saida: impl Read + Send + 'static, tx: Sender<String>, avisar: 
                 Ok(_) => {}
             }
             let linha = String::from_utf8_lossy(&bytes).trim_end().to_string();
+            crate::registro::linha(&origem, &linha);
             avisar(Some(&linha));
             if tx.send(linha).is_err() {
                 return;

@@ -5,6 +5,18 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Adicionado
+- **Registros**: o FSS anota o que acontece (conexões, erros, travamentos) num
+  arquivo por dia, só neste PC, sem mandar nada a ninguém. Em Configurações >
+  Sobre, **Exportar registros…** junta tudo num arquivo para mandar a quem vai
+  ajudar. IPs ficam mascarados, e a chave e o convite nunca aparecem.
+
+### Corrigido
+- **"O PC travou" com o vídeo ainda passando**: o mouse podia ficar preso à
+  janela do vídeo (o cursor andava, mas nenhum clique respondia em lugar
+  nenhum). Agora a janela solta o mouse sempre que o botão não está apertado
+  ou quando ela deixa de ser a janela ativa.
+
 ## [0.4.1] — 2026-11-28
 
 ### Corrigido

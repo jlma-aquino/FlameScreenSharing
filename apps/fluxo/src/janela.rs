@@ -102,6 +102,9 @@ impl Secao {
     }
 }
 
+/// A exportação dos registros chegando da thread: `None` se a pessoa desistiu.
+type Exportacao = Option<Result<(std::path::PathBuf, u64), String>>;
+
 /// A foto escolhida chegando da thread: `None` se a pessoa desistiu.
 type FotoEscolhida = Option<Result<Vec<u8>, String>>;
 
@@ -280,6 +283,13 @@ impl Sessao {
 
     /// Manda um comando ao programa; um erro vira aviso na janela.
     fn mandar(&mut self, linha: &str) {
+        // Volume muda a cada arrasto: não enche o registro.
+        if !linha.starts_with("volume ") {
+            crate::registro::linha(
+                &format!("fss {}", self.processo.pid()),
+                &format!("comando: {linha}"),
+            );
+        }
         if let Err(e) = self.processo.enviar(linha) {
             self.aviso = Some(format!("Não consegui mandar o comando: {e}"));
         }
@@ -349,6 +359,22 @@ pub struct Janela {
     colar: String,
     /// "Copiar código" clicado: mostra "Copiado" até este instante.
     copiado_ate: Option<Instant>,
+    /// O que já foi anotado no registro (para anotar só o que muda).
+    anotado: Anotado,
+    /// Exportação dos registros em andamento (numa thread) e o resultado.
+    exportando: Option<mpsc::Receiver<Exportacao>>,
+    exportado: Option<Result<String, String>>,
+}
+
+/// O que a janela já anotou no registro: aviso, erro e estado do grupo e da
+/// atualização (anota só quando muda), e o último "ainda funcionando".
+#[derive(Default)]
+struct Anotado {
+    aviso: Option<String>,
+    erro_grupo: Option<String>,
+    grupo: Option<(bool, Option<String>)>,
+    atualizacao: String,
+    pulso: Option<Instant>,
 }
 
 impl Janela {
@@ -397,6 +423,9 @@ impl Janela {
             erro_foto: None,
             colar: String::new(),
             copiado_ate: None,
+            anotado: Anotado::default(),
+            exportando: None,
+            exportado: None,
         }
     }
 
@@ -445,6 +474,114 @@ impl Janela {
                 self.escolhendo_foto = None;
             }
             Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.escolhendo_foto = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Anota no registro o que mudou desde o último quadro: avisos da janela,
+    /// erros e conexão do grupo, a atualização, e um "ainda funcionando" por
+    /// minuto enquanto houver transmissão (se o PC travar, mostra até quando
+    /// o FSS respondia).
+    fn anotar_mudancas(&mut self) {
+        let estado_atualizacao = self.estado_atualizacao();
+        let a = &mut self.anotado;
+        if a.aviso != self.aviso {
+            if let Some(m) = &self.aviso {
+                crate::registro::linha("janela", &format!("aviso: {m}"));
+            }
+            a.aviso = self.aviso.clone();
+        }
+        if a.erro_grupo != self.erro_grupo {
+            if let Some(m) = &self.erro_grupo {
+                crate::registro::linha("grupo", &format!("erro: {m}"));
+            }
+            a.erro_grupo = self.erro_grupo.clone();
+        }
+        let grupo = self
+            .grupo
+            .as_ref()
+            .map(|_| (self.estado_grupo.conectado, self.estado_grupo.erro.clone()));
+        if a.grupo != grupo {
+            let texto = match &grupo {
+                None => "sem grupo".to_string(),
+                Some((_, Some(e))) => format!("sem conexão: {e}"),
+                Some((true, None)) => format!(
+                    "conectado ao grupo {} ({} online)",
+                    self.estado_grupo.nome.as_deref().unwrap_or("?"),
+                    self.estado_grupo.membros.iter().filter(|m| m.online).count()
+                ),
+                Some((false, None)) => "conectando ao grupo…".to_string(),
+            };
+            crate::registro::linha("grupo", &texto);
+            a.grupo = grupo;
+        }
+        let atualizacao = match estado_atualizacao {
+            Atualizacao::Nada => String::new(),
+            Atualizacao::Verificando => "procurando versão nova".into(),
+            Atualizacao::EmDia => "em dia".into(),
+            Atualizacao::Disponivel { versao, .. } => {
+                format!("versão {versao} disponível (esta cópia não se atualiza)")
+            }
+            Atualizacao::Pronta(p) => format!("versão {} baixada", p.versao),
+            Atualizacao::Erro(e) => format!("erro: {e}"),
+        };
+        if a.atualizacao != atualizacao {
+            if !atualizacao.is_empty() {
+                crate::registro::linha("atualização", &atualizacao);
+            }
+            a.atualizacao = atualizacao;
+        }
+        let rodando = self.sessoes.iter().filter(|s| s.rodando()).count();
+        if rodando == 0 {
+            a.pulso = None;
+        } else if a.pulso.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+            if a.pulso.is_some() {
+                crate::registro::linha("janela", &format!("ainda funcionando ({rodando} sessão(ões))"));
+            }
+            a.pulso = Some(Instant::now());
+        }
+    }
+
+    /// Escolhe onde salvar e junta os registros lá (numa thread: a janela
+    /// "Salvar" do Windows prende quem a abre).
+    fn exportar_registros(&mut self) {
+        if self.exportando.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let dono = self.hwnd;
+        let aberta = std::thread::Builder::new()
+            .name("fss-registros".into())
+            .spawn(move || {
+                let r = crate::registro::escolher_destino(dono).map(|destino| {
+                    crate::registro::exportar(&destino)
+                        .map(|bytes| (destino, bytes))
+                        .map_err(|e| format!("Não consegui exportar: {e}"))
+                });
+                let _ = tx.send(r);
+            });
+        if aberta.is_ok() {
+            self.exportando = Some(rx);
+        }
+    }
+
+    fn exportacao_pronta(&mut self) {
+        let Some(rx) = &self.exportando else { return };
+        match rx.try_recv() {
+            Ok(Some(Ok((destino, bytes)))) => {
+                crate::registro::linha("janela", &format!("registros exportados ({} KB)", bytes / 1024));
+                self.exportado = Some(Ok(format!(
+                    "Salvo em {} ({} KB). Mande esse arquivo a quem vai ajudar.",
+                    destino.display(),
+                    bytes.div_ceil(1024)
+                )));
+                self.exportando = None;
+            }
+            Ok(Some(Err(e))) => {
+                self.exportado = Some(Err(e));
+                self.exportando = None;
+            }
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.exportando = None,
             Err(mpsc::TryRecvError::Empty) => {}
         }
     }
@@ -733,6 +870,19 @@ impl Janela {
         if i >= self.sessoes.len() {
             return;
         }
+        let s = &self.sessoes[i];
+        crate::registro::linha(
+            "janela",
+            &format!(
+                "fechou a sessão ({}, {})",
+                if s.host { "compartilhando" } else { "assistindo" },
+                if s.rodando() {
+                    "pelo botão"
+                } else {
+                    "já tinha terminado"
+                }
+            ),
+        );
         self.sessoes.remove(i);
         self.atual = match self.atual {
             Some(a) if a == i => self.sessoes.len().checked_sub(1),
@@ -1967,6 +2117,43 @@ impl Janela {
         titulo_campo(
             ui,
             p,
+            "Registros",
+            "O FSS anota o que acontece (conexões, erros, travamentos) num arquivo por dia, só neste PC; \
+             nada é enviado. IPs da internet ficam mascarados, e a chave e o convite nunca aparecem. Se algo \
+             der errado, exporte e mande o arquivo a quem vai ajudar.",
+        );
+        ui.horizontal_wrapped(|ui| {
+            let ocupado = self.exportando.is_some();
+            if ui
+                .add_enabled(!ocupado, egui::Button::new("Exportar registros…"))
+                .clicked()
+            {
+                self.exportado = None;
+                self.exportar_registros();
+            }
+            if let Some(pasta) = crate::registro::pasta() {
+                if ui.button("Abrir a pasta").clicked() {
+                    let _ = std::fs::create_dir_all(&pasta);
+                    let _ = std::process::Command::new("explorer").arg(&pasta).spawn();
+                }
+            }
+            if ocupado {
+                ui.spinner();
+            }
+        });
+        match &self.exportado {
+            Some(Ok(m)) => {
+                ui.colored_label(p.sucesso, m);
+            }
+            Some(Err(e)) => {
+                ui.colored_label(p.perigo, e);
+            }
+            None => {}
+        }
+        ui.add_space(12.0);
+        titulo_campo(
+            ui,
+            p,
             "Atualizações",
             "Ao abrir, o programa procura versão nova no GitHub. Achando, baixa, confere e instala sozinho, \
              e abre de novo (se houver transmissão, espera ela acabar).",
@@ -2526,6 +2713,11 @@ impl eframe::App for Janela {
             self.foto_do_arquivo(c);
         }
         self.atualizar_grupo(ctx);
+        self.anotar_mudancas();
+        self.exportacao_pronta();
+        if self.exportando.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
         let p = self.paleta(ctx);
 
         self.barra_de_cima(ctx, &p);

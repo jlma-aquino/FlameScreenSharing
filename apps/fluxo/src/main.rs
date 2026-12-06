@@ -15,6 +15,7 @@ mod janela;
 mod lugar;
 mod perfil;
 mod processo;
+mod registro;
 mod saida;
 mod tema;
 
@@ -52,6 +53,20 @@ fn icone() -> eframe::egui::IconData {
 fn main() -> eframe::Result {
     // Aberto pela versão anterior, logo depois de instalar esta.
     let atualizado = std::env::args().any(|a| a == "--atualizado");
+    registro::iniciar();
+    registro::linha(
+        "fss",
+        &format!(
+            "== {NOME} {} aberto{} | {}",
+            atualizacao::VERSAO,
+            if atualizado {
+                " (logo depois de atualizar)"
+            } else {
+                ""
+            },
+            registro::sistema()
+        ),
+    );
     atualizacao::limpar_antigos();
     let opcoes = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -61,11 +76,16 @@ fn main() -> eframe::Result {
             .with_icon(std::sync::Arc::new(icone())),
         ..Default::default()
     };
-    eframe::run_native(
+    let r = eframe::run_native(
         NOME,
         opcoes,
         Box::new(|cc| Ok(Box::new(janela::Janela::new(lugar::hwnd_de(cc), atualizado)))),
-    )
+    );
+    if let Err(e) = &r {
+        registro::linha("fss", &format!("a janela não abriu: {e}"));
+    }
+    registro::encerrar();
+    r
 }
 
 #[cfg(test)]
