@@ -5,6 +5,8 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.4.2] — 2026-12-06
+
 ### Adicionado
 - **Registros**: o FSS anota o que acontece (conexões, erros, travamentos) num
   arquivo por dia, só neste PC, sem mandar nada a ninguém. Em Configurações >
